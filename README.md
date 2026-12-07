@@ -19,6 +19,15 @@ The demo prints both reports and exits successfully when it observes the expecte
 
 helpii is a read-only CLI for reviewing unused-file candidates in TypeScript repositories. The CLI requires Node.js 20 or later. See the [case study](CASE-STUDY.md) for the evidence and five-minute walkthrough.
 
+## CI evidence
+
+The [Portfolio evidence workflow](https://github.com/iamharshitt/helpii/actions/workflows/portfolio-evidence.yml) publishes two before-and-after reports. The semver replay catches a broken consumer import. The Freelens replay applies the two file deletions from [example-extension PR #349](https://github.com/freelensapp/freelens-example-extension/pull/349) to the pinned base and runs the unit suite on both snapshots. The replay covers the unit suite and excludes the other PR changes.
+
+```sh
+npm install --global pnpm@12.9.1 --ignore-scripts
+bash freelens-replay.sh
+```
+
 ## Try the demo
 
 Run from this folder:

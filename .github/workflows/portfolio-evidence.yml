@@ -1,0 +1,45 @@
+name: Portfolio evidence
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  semver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - run: node --test rehearse.test.mjs
+      - run: node portfolio-demo.mjs | tee semver-report.md
+        shell: bash
+      - run: cat semver-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: semver-regression
+          path: semver-report.md
+
+  freelens:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.3'
+      - run: npm install --global pnpm@12.9.1 --ignore-scripts
+      - run: bash freelens-replay.sh
+      - run: cat freelens-report.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: freelens-reviewed-cleanup
+          path: freelens-report.md
