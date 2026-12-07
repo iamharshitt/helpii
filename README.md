@@ -153,11 +153,11 @@ node verify-removal.mjs C:/path/to/repo src/oldHelper.ts --checks-json C:/path/t
 
 Provide at least one check. API and CLI entries are commands you choose and approve. The package flag uses the built-in npm pack dry run to check whether the selected file remains in the package. Omitted checks appear as Unverified. A check that fails on the baseline is inconclusive, and a check that passes at baseline but fails after removal is reported as a regression. The report includes the exact commands and output. A passing row applies to the selected command, not every API call or CLI behavior.
 
-The checks run in API, CLI, then package order within the same two worktrees. helpii verifies tracked state after each command and stops further checks if integrity is lost. Commands can still leave untracked or ignored state for later checks, so use self-contained checks and rebuild generated output when relevant. The matrix can be combined with --setup-json, --patch, or --production. It replaces the single verification command and cannot be combined with --check-package.
+Checks run in API, CLI, then package order. Each check gets fresh baseline and removal worktrees, with setup repeated for each pair. helpii verifies tracked state after each command and stops further checks if integrity is lost. Checks still share your process environment and can access files outside their working directories. The matrix can be combined with --setup-json, --patch, or --production. It replaces the single verification command and cannot be combined with --check-package.
 
 ### Test the installed package
 
-Set "packed": true in the checks file to pack each snapshot, install each tarball in its own disposable npm project, and run API and CLI commands from those projects. Packed API and CLI checks run with `NODE_PATH` removed so its directories cannot supply a different copy. Commands should resolve the package by name or invoke the installed CLI. Paths relative to the source checkout will not work in the consumer project.
+Set "packed": true in the checks file to pack each snapshot, install each tarball in a disposable npm project, and give each API or CLI check its own baseline and removal consumer directories. Packed API and CLI checks run with `NODE_PATH` removed so its directories cannot supply a different copy. Commands should resolve the package by name or invoke the installed CLI. Paths relative to the source checkout will not work in the consumer project.
 
 ```json
 {

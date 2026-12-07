@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
+import { cpSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, rmdirSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { prepareConsumer } from './npm-package.mjs';
@@ -62,35 +62,25 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
   if (!/^100(?:644|755) blob /m.test(tree)) throw new Error('Select a regular file tracked at HEAD.');
   const parent = mkdtempSync(join(tmpdir(), 'helpii-rehearsal-'));
   const allocatedParent = realpathSync.native(parent);
-  const paths = [join(parent, 'baseline'), join(parent, 'removal')];
-  const consumerPaths = matrix?.packed ? [join(parent, 'baseline-consumer'), join(parent, 'removal-consumer')] : [];
+  const consumerPairs = [];
   const registered = [];
-  try {
+  const trackedDiff = cwd => git(cwd, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--');
+  const indexDiff = cwd => git(cwd, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--');
+  const matchesSnapshot = (cwd, expectedDiff, expectedIndex = '') =>
+    git(cwd, 'rev-parse', 'HEAD').trim() === commit && trackedDiff(cwd) === expectedDiff &&
+    indexDiff(cwd) === expectedIndex;
+  function preparePair(suffix = '') {
+    const paths = ['baseline', 'removal'].map(side => join(parent, side + suffix));
     for (const worktree of paths) {
       git(root, '-c', 'core.hooksPath=' + join(parent, 'disabled-hooks'), 'worktree', 'add', '--detach', worktree, commit);
       registered.push(worktree);
     }
-    const [baselineTree, removalTree] = paths;
-    const trackedDiff = cwd => git(cwd, 'diff', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--');
-    const indexDiff = cwd => git(cwd, 'diff', '--cached', '--no-ext-diff', '--no-textconv', '--binary', 'HEAD', '--');
-    const matchesSnapshot = (cwd, expectedDiff, expectedIndex = '') =>
-      git(cwd, 'rev-parse', 'HEAD').trim() === commit && trackedDiff(cwd) === expectedDiff &&
-      indexDiff(cwd) === expectedIndex;
+    const [, removalTree] = paths;
     const setupResults = setup
       ? paths.map(worktree => verify(setup[0], setup.slice(1), worktree))
       : [];
     if (setupResults.some(result => !result.passed) || paths.some(path => !matchesSnapshot(path, ''))) {
-      return {
-        exitCode: 2,
-        report: ['# helpii removal rehearsal', 'Commit: ' + commit,
-          'Inconclusive: setup failed or changed the tracked snapshot. No removal check ran.',
-          ...setupResults.flatMap((result, index) => [
-            (index === 0 ? 'Baseline setup: ' : 'Removal setup: ') +
-              (result.passed ? 'PASS' : 'FAIL') + ' (' + result.status + ', ' + result.elapsed + 's)',
-            fenced(result.output)
-          ])
-        ].join('\n\n')
-      };
+      return { setupResults };
     }
     const target = join(removalTree, file);
     if (!lstatSync(target).isFile()) throw new Error('Expected a regular file in the removal worktree.');
@@ -113,6 +103,25 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
 
     const diff = trackedDiff(removalTree);
     const proposedIndex = indexDiff(removalTree);
+    return { paths, target, diff, proposedIndex, setupResults };
+  }
+
+  try {
+    const firstPair = preparePair();
+    const { paths, diff, setupResults } = firstPair;
+    if (!paths) {
+      return {
+        exitCode: 2,
+        report: ['# helpii removal rehearsal', 'Commit: ' + commit,
+          'Inconclusive: setup failed or changed the tracked snapshot. No removal check ran.',
+          ...setupResults.flatMap((result, index) => [
+            (index === 0 ? 'Baseline setup: ' : 'Removal setup: ') +
+              (result.passed ? 'PASS' : 'FAIL') + ' (' + result.status + ', ' + result.elapsed + 's)',
+            fenced(result.output)
+          ])
+        ].join('\n\n')
+      };
+    }
     const checks = matrix ? [
       ['API', matrix.api],
       ['CLI', matrix.cli],
@@ -128,7 +137,7 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
         integrity.push(label + ' snapshot could not be verified after the check.');
       }
     }
-    function inspectTarget() {
+    function inspectTarget(target) {
       try {
         lstatSync(target);
         integrity.push('The removal target exists again after the check.');
@@ -136,15 +145,19 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
         if (error.code !== 'ENOENT') integrity.push('Target absence could not be verified after the check.');
       }
     }
+    function inspectPair(pair) {
+      const [baselineTree, removalTree] = pair.paths;
+      inspect('Baseline', baselineTree, '');
+      inspect('Removal', removalTree, pair.diff, pair.proposedIndex);
+      inspectTarget(pair.target);
+    }
     let inventories;
     const packedDetails = [];
     if (matrix?.packed) {
       const builds = matrix.build
         ? paths.map(cwd => verify(matrix.build[0], matrix.build.slice(1), cwd))
         : [];
-      inspect('Baseline', baselineTree, '');
-      inspect('Removal', removalTree, diff, proposedIndex);
-      inspectTarget();
+      inspectPair(firstPair);
       if (builds.some(result => !result.passed) || integrity.length) {
         return {
           exitCode: 2,
@@ -155,10 +168,19 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
         };
       }
       try {
+        const consumerPaths = ['baseline-consumer', 'removal-consumer'].map(side => join(parent, side));
+        consumerPairs.push(consumerPaths);
         inventories = paths.map((source, index) => {
           try { return prepareConsumer(source, consumerPaths[index]); }
           catch (error) { throw new Error((index ? 'Removal' : 'Baseline') + ': ' + error.message); }
         });
+        if (matrix.api && matrix.cli) {
+          const copies = ['baseline-cli-consumer', 'removal-cli-consumer'].map(side => join(parent, side));
+          consumerPairs.push(copies);
+          consumerPaths.forEach((source, index) => cpSync(source, copies[index], {
+            recursive: true, verbatimSymlinks: true
+          }));
+        }
       } catch (error) {
         return {
           exitCode: 2,
@@ -171,13 +193,14 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
       const removed = [...beforeFiles].filter(path => !afterFiles.has(path)).sort();
       const added = [...afterFiles].filter(path => !beforeFiles.has(path)).sort();
       packedDetails.push('## Installed tarballs',
-        'API and CLI commands ran from disposable npm consumer projects.',
+        'Each API or CLI check ran in its own pair of disposable npm consumer projects.',
         'Removed paths (' + removed.length + '):', fenced(removed.join('\n') || '(none)'),
         'Added paths (' + added.length + '):', fenced(added.join('\n') || '(none)'));
       if (matrix.build) packedDetails.push('Build command:', fenced(JSON.stringify(matrix.build)),
         'Baseline build output:', fenced(builds[0].output), 'Removal build output:', fenced(builds[1].output));
     }
     const checkEnvironment = inventories ? consumerEnvironment : environment;
+    let commandIndex = 0;
     const checkResults = checks.map(([label, invocation]) => {
       if (!invocation || integrity.length) return { label };
       if (inventories && label === 'Package contents') {
@@ -187,12 +210,19 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
         }));
         return { label, invocation: ['Inspect installed tarball inventory', file], baseline: results[0], after: results[1] };
       }
+      const index = commandIndex++;
+      const pair = inventories || index === 0 ? firstPair : preparePair('-check-' + (index + 1));
+      if (!pair.paths) {
+        integrity.push(label + ' setup failed or changed the tracked snapshot.');
+        for (const result of pair.setupResults) integrity.push(fenced(result.output));
+        return { label };
+      }
+      const [baselineCwd, removalCwd] = inventories ? consumerPairs[index] : pair.paths;
       const [program, ...checkArgs] = invocation;
-      const baseline = verify(program, checkArgs, consumerPaths[0] ?? baselineTree, checkEnvironment);
-      inspect('Baseline', baselineTree, '');
-      const after = verify(program, checkArgs, consumerPaths[1] ?? removalTree, checkEnvironment);
-      inspect('Removal', removalTree, diff, proposedIndex);
-      inspectTarget();
+      const baseline = verify(program, checkArgs, baselineCwd, checkEnvironment);
+      inspectPair(pair);
+      const after = verify(program, checkArgs, removalCwd, checkEnvironment);
+      inspectPair(pair);
       return { label, invocation, baseline, after };
     });
     const selected = checkResults.filter(check => check.invocation);
@@ -240,7 +270,7 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
           if (folder) {
             const realParent = realpathSync.native(parent);
             const realFolder = realpathSync.native(worktree);
-            if (realParent !== allocatedParent || folder.isSymbolicLink() || !['baseline', 'removal'].includes(relative(realParent, realFolder))) {
+            if (realParent !== allocatedParent || folder.isSymbolicLink() || relative(realParent, realFolder) !== relative(parent, worktree)) {
               throw new Error('Temporary worktree path no longer matches its allocation.');
             }
             rmSync(realFolder, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
@@ -257,12 +287,12 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
         }
       }
     }
-    for (const consumer of consumerPaths) {
+    for (const consumer of consumerPairs.flat()) {
       try {
         const info = lstatSync(consumer, { throwIfNoEntry: false });
         if (info) {
           const realConsumer = realpathSync.native(consumer);
-          if (info.isSymbolicLink() || !['baseline-consumer', 'removal-consumer'].includes(relative(allocatedParent, realConsumer))) {
+          if (info.isSymbolicLink() || relative(allocatedParent, realConsumer) !== relative(parent, consumer)) {
             throw new Error('Unexpected consumer path.');
           }
           rmSync(realConsumer, { recursive: true, force: true, maxRetries: 4, retryDelay: 150 });
