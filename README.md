@@ -1,21 +1,23 @@
 # helpii Repository Review
 
-Read-only CLI for reviewing unused-file candidates in TypeScript repositories. Requires Node.js 20 or later.
+Try the reproducible semver demo with Git, npm, and Node.js 24.
 
-
-## Portfolio demo · semver
-
-With Git, npm and Node.js 24, run:
-
-```powershell
+```sh
 node portfolio-demo.mjs
 ```
 
-The demo installs pinned Knip and semver versions in a temporary directory, runs the two packed-package comparisons, checks the expected results, and prints Markdown. The main API and CLI pass after removal, while the package loses preload.js. A second run checks the installed deep import and sees it fail. The demo itself exits successfully when both expected regressions are reproduced.
+The demo installs pinned Knip and semver versions in a temporary directory and compares the installed package before and after removing `preload.js`.
 
-For an offline run with existing packages, pass the semver 7.8.5 package directory and the Knip JavaScript executable as two arguments. npm must be available for packing and local tarball installation.
+| Consumer check | Before removal | After removal |
+| --- | --- | --- |
+| Main API | Pass | Pass |
+| CLI | Pass | Pass |
+| Package contains `preload.js` | Pass | Fail |
+| `require("semver/preload")` | Pass | Fails with `MODULE_NOT_FOUND` |
 
-See CASE-STUDY.md for the product rationale, evidence, and five-minute walkthrough.
+The demo prints both reports and exits successfully when it observes the expected regressions. For an offline run, pass the semver 7.8.5 package directory and the Knip JavaScript entry point as two arguments. npm must be available for packing and installing the local tarball.
+
+helpii is a read-only CLI for reviewing unused-file candidates in TypeScript repositories. The CLI requires Node.js 20 or later. See the [case study](CASE-STUDY.md) for the evidence and five-minute walkthrough.
 
 ## Try the demo
 
@@ -155,7 +157,7 @@ The checks run in API, CLI, then package order within the same two worktrees. he
 
 ### Test the installed package
 
-Set "packed": true in the checks file to pack each snapshot, install each tarball in its own disposable npm project, and run API and CLI commands from those projects. Commands should resolve the package by name or invoke the installed CLI. Paths relative to the source checkout will not work in the consumer project.
+Set "packed": true in the checks file to pack each snapshot, install each tarball in its own disposable npm project, and run API and CLI commands from those projects. Packed API and CLI checks run with `NODE_PATH` removed so its directories cannot supply a different copy. Commands should resolve the package by name or invoke the installed CLI. Paths relative to the source checkout will not work in the consumer project.
 
 ```json
 {

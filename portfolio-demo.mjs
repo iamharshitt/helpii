@@ -51,14 +51,16 @@ try {
   for (const [label, code] of cases) {
     const checks = join(temp, 'checks.json');
     writeFileSync(checks, JSON.stringify({
-      packed: true, api: [process.execPath, '-e', code],
+      packed: true, api: [process.execPath, '--no-global-search-paths', '-e', code],
       cli: [process.execPath, 'node_modules/semver/bin/semver.js', '1.2.3'], package: true
     }));
     const report = run(process.execPath, [
       join(here, 'verify-removal.mjs'), repo, 'preload.js', '--knip-entry', scanner, '--checks-json', checks
     ], temp, 2);
     const api = label === 'Deep import' ? /\| API \| PASS[^\n]*\| FAIL/ : /\| API \| PASS[^\n]*\| PASS/;
-    if (!api.test(report) || !/\| CLI \| PASS[^\n]*\| PASS/.test(report) ||
+    const missingDeepImport = label !== 'Deep import' ||
+      (report.includes("Cannot find module 'semver/preload'") && report.includes('MODULE_NOT_FOUND'));
+    if (!api.test(report) || !missingDeepImport || !/\| CLI \| PASS[^\n]*\| PASS/.test(report) ||
         !/\| Package contents \| PASS[^\n]*\| FAIL/.test(report)) {
       throw new Error('Unexpected result for ' + label + '\n' + report);
     }

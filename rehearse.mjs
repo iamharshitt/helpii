@@ -9,9 +9,13 @@ const timeout = 120_000;
 const environment = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' };
 for (const key of ['GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX']) delete environment[key];
-const run = (program, args, cwd) => spawnSync(program, args, {
+// Packed consumers should resolve modules from their installed tarball.
+const consumerEnvironment = Object.fromEntries(
+  Object.entries(environment).filter(([key]) => key.toUpperCase() !== 'NODE_PATH')
+);
+const run = (program, args, cwd, env = environment) => spawnSync(program, args, {
   cwd, encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, shell: false,
-  env: environment
+  env
 });
 
 function git(cwd, ...args) {
@@ -22,9 +26,9 @@ function git(cwd, ...args) {
   return result.stdout;
 }
 
-function verify(command, args, cwd) {
+function verify(command, args, cwd, env) {
   const start = Date.now();
-  const result = run(command, args, cwd);
+  const result = run(command, args, cwd, env);
   return {
     passed: !result.error && result.status === 0,
     status: result.error?.code ?? result.signal ?? result.status,
@@ -173,6 +177,7 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
       if (matrix.build) packedDetails.push('Build command:', fenced(JSON.stringify(matrix.build)),
         'Baseline build output:', fenced(builds[0].output), 'Removal build output:', fenced(builds[1].output));
     }
+    const checkEnvironment = inventories ? consumerEnvironment : environment;
     const checkResults = checks.map(([label, invocation]) => {
       if (!invocation || integrity.length) return { label };
       if (inventories && label === 'Package contents') {
@@ -183,9 +188,9 @@ function rehearsal(repo, input, command, args, expectedCommit, setup, patch, mat
         return { label, invocation: ['Inspect installed tarball inventory', file], baseline: results[0], after: results[1] };
       }
       const [program, ...checkArgs] = invocation;
-      const baseline = verify(program, checkArgs, consumerPaths[0] ?? baselineTree);
+      const baseline = verify(program, checkArgs, consumerPaths[0] ?? baselineTree, checkEnvironment);
       inspect('Baseline', baselineTree, '');
-      const after = verify(program, checkArgs, consumerPaths[1] ?? removalTree);
+      const after = verify(program, checkArgs, consumerPaths[1] ?? removalTree, checkEnvironment);
       inspect('Removal', removalTree, diff, proposedIndex);
       inspectTarget();
       return { label, invocation, baseline, after };
